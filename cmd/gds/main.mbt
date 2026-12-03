@@ -82,6 +82,25 @@ fn window_bounds(request : Json) -> @layout.Bounds raise {
 }
 
 ///|
+fn request_windows(
+  request : Json,
+  max_work : Int32,
+) -> Array[@layout.Bounds] raise {
+  let windows = match field(request, "windows") {
+    Array(values) => values
+    _ => raise Failure::Failure("windows must be a JSON array")
+  }
+  if windows.length() > max_work {
+    raise Failure::Failure("polygon window resource budget exceeded")
+  }
+  let bounds = []
+  for window in windows {
+    bounds.push(window_bounds(window))
+  }
+  bounds
+}
+
+///|
 fn run(request : Json) -> Json raise {
   check_json_numbers(request, false)
   let operation : String = @json.from_json(field(request, "operation"))
@@ -102,6 +121,22 @@ fn run(request : Json) -> Json raise {
       let max_work = optional_int(request, "max_work", 1000000)
       @json.ToJson::to_json(@layout.layout_inventory(library, top, max_work~))
     }
+    "query-layers" => {
+      let top : String = @json.from_json(field(request, "top"))
+      let max_work = optional_int(request, "max_work", 1000000)
+      let layers : Array[@layout.LayerFilter] = @json.from_json(
+        field(request, "layers"),
+      )
+      let result = @layout.query_polygon_windows_on_layers(
+        library,
+        top,
+        layers,
+        request_windows(request, max_work),
+        max_work~,
+        geometry=@json.from_json(field(request, "geometry")),
+      )
+      @json.ToJson::to_json(result)
+    }
     "query" | "query-batch" | "extract" => {
       let top : String = @json.from_json(field(request, "top"))
       let layer : Int32 = @json.from_json(field(request, "layer"))
@@ -109,23 +144,12 @@ fn run(request : Json) -> Json raise {
       let max_work = optional_int(request, "max_work", 1000000)
       match operation {
         "query-batch" => {
-          let windows = match field(request, "windows") {
-            Array(values) => values
-            _ => raise Failure::Failure("windows must be a JSON array")
-          }
-          if windows.length() > max_work {
-            raise Failure::Failure("polygon window resource budget exceeded")
-          }
-          let bounds = []
-          for window in windows {
-            bounds.push(window_bounds(window))
-          }
           let result = @layout.query_polygon_windows(
             library,
             top,
             layer,
             datatype,
-            bounds,
+            request_windows(request, max_work),
             max_work~,
             geometry=@json.from_json(field(request, "geometry")),
           )

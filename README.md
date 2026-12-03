@@ -56,6 +56,14 @@ node scripts/gds.mjs query-batch examples/chip.gds TOP 1 0 windows.json 150 --ge
 
 返回的 `results` 与窗口一一对应，每项包含命中与工作量计数。预算适用于整个批次。
 
+如果需要同时查看多个图层，将图层和数据类型写入 `layers.json`，例如 `[{"layer":1,"datatype":0},{"layer":2,"datatype":0}]`。使用同一个窗口文件运行：
+
+```sh
+node scripts/gds.mjs query-layers examples/chip.gds TOP layers.json windows.json 200 --geometry
+```
+
+每个窗口返回所有选中图层的多边形。每个多边形保留自己的图层、数据类型和实例路径。
+
 ## 导出版图片段
 
 ```sh

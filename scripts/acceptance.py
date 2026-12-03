@@ -102,9 +102,10 @@ def check_large_window():
     require(ET.parse(empty).find(".//svg:polygon", ns) is None, "empty window produced geometry")
     fragment = check_window_fragment(gds, view[1:], expected)
     batch = check_window_batch(gds)
+    multi_layer = check_multi_layer_window(gds)
     return dict(array_instances=32767**2, gds_bytes=gds.stat().st_size,
                 sha256=hashlib.sha256(gds.read_bytes()).hexdigest(), request=args[3:], result=result, geometry=geometry,
-                fragment=fragment, batch=batch,
+                fragment=fragment, batch=batch, multi_layer=multi_layer,
                 preview=dict(file=preview.relative_to(ROOT).as_posix(), view_box=svg.get("viewBox"),
                              polygons=len(shapes), sha256=hashlib.sha256(original).hexdigest()))
 
@@ -161,6 +162,34 @@ def require_fragment_rejection(source, bounds, output, message, *budget):
     cli("extract", source, "TOP", *bounds, output, *budget, expected=1)
     require(not output.exists() and message in COMMANDS[-1]["stderr"],
             f"missing rejection without output: {message}")
+
+
+def check_multi_layer_window(source):
+    window = dict(min_x=1550, min_y=1100, max_x=1580, max_y=1150)
+    empty = dict(min_x=-2, min_y=-2, max_x=-1, max_y=-1)
+    layers = [dict(layer=2, datatype=0), dict(layer=1, datatype=0)]
+    bounds_file = OUT / "multi-layer-windows.json"
+    filter_file = OUT / "multi-layer-selection.json"
+    bounds_file.write_text(json.dumps([window, empty]), encoding="utf-8")
+    filter_file.write_text(json.dumps(layers), encoding="utf-8")
+    request = ["query-layers", source, "TOP", filter_file, bounds_file]
+    summary = json.loads(cli(*request, "150", "--geometry"))
+    hits, miss = summary["results"]
+    require([p["layer"] for p in hits["polygons"]] == [1, 2] and not miss["polygons"],
+            "multi-layer window did not retain ordered hits and empty windows")
+    separate = [json.loads(cli("query-batch", source, "TOP", str(layer["layer"]), "0", bounds_file, "--geometry"))
+                for layer in reversed(layers)]
+    expected = [polygon for result in separate for polygon in result["results"][0]["polygons"]]
+    require(hits["polygons"] == expected, "multi-layer hits differ from individual layer queries")
+    separate_work = sum(result["work_used"] for result in separate)
+    require(summary["work_used"] < separate_work, "multi-layer query did not share traversal work")
+    invalid = OUT / "multi-layer-duplicate.json"
+    invalid.write_text(json.dumps([layers[0], layers[0]]), encoding="utf-8")
+    rejected = json.loads(cli(*request[:3], invalid, bounds_file, expected=1))
+    require("duplicate polygon window layer filter" in rejected["error"], "duplicate filter accepted")
+    return dict(layers=[p["layer"] for p in hits["polygons"]], shared_work=summary["work_used"],
+                separate_work=separate_work, windows_file=bounds_file.relative_to(ROOT).as_posix(),
+                layers_file=filter_file.relative_to(ROOT).as_posix())
 
 
 def check_window_fragment(source, bounds, expected):
