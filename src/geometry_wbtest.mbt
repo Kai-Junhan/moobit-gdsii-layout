@@ -444,6 +444,70 @@ test "polygon window handles skewed, fractional and mirrored nested arrays" {
 }
 
 ///|
+test "polygon window batch shares index work and preserves ordered results" {
+  let lib = triangle_library()
+  let top = Cell::new("TOP")
+  top.references.push({
+    ..Reference::new("LEAF", Point::new(0, 0)),
+    is_array: true,
+    columns: 32767,
+    rows: 32767,
+    column_span: Point::new(327670, 0),
+    row_span: Point::new(0, 327670),
+  })
+  lib.cells.push(top)
+  let near = Bounds::new(10.0, 20.0, 11.0, 21.0)
+  let outside_triangle = Bounds::new(13.0, 21.75, 13.5, 22.0)
+  let far = Bounds::new(327660.0, 327660.0, 327661.0, 327661.0)
+  let windows = [near, outside_triangle, far, near]
+  let batch = query_polygon_windows(lib, "TOP", 1, 2, windows, geometry=true)
+  assert_eq(batch.results.length(), windows.length())
+  assert_eq(batch.results[0].polygons[0].instance_path, "TOP/0:LEAF[1,2]")
+  assert_eq(batch.results[1].polygons.length(), 0)
+  assert_eq(
+    batch.results[2].polygons[0].instance_path,
+    "TOP/0:LEAF[32766,32766]",
+  )
+  let mut separate_work = 0
+  let mut batch_work = batch.index_work_used
+  for i, window in windows {
+    let single = query_polygon_window(lib, "TOP", 1, 2, window, geometry=true)
+    let batched = batch.results[i]
+    assert_eq(batched.work_used, single.work_used - batch.index_work_used + 1)
+    let comparable = { ..single, work_used: batched.work_used, }
+    assert_eq(@json.ToJson::to_json(batched), @json.ToJson::to_json(comparable))
+    separate_work += single.work_used
+    batch_work += batched.work_used
+  }
+  assert_eq(batch.work_used, batch_work)
+  assert_true(batch_work < separate_work)
+  let exact = query_polygon_windows(
+    lib,
+    "TOP",
+    1,
+    2,
+    windows,
+    geometry=true,
+    max_work=batch_work,
+  )
+  assert_eq(@json.ToJson::to_json(exact), @json.ToJson::to_json(batch))
+  rejects(() => {
+    ignore(
+      query_polygon_windows(
+        lib,
+        "TOP",
+        1,
+        2,
+        windows,
+        geometry=true,
+        max_work=batch_work - 1,
+      ),
+    )
+  })
+  rejects(() => ignore(query_polygon_windows(lib, "TOP", 1, 2, [])))
+}
+
+///|
 test "polygon window fails on cyclic graphs, invalid bounds and absolute references" {
   let lib = triangle_library()
   let window = Bounds::new(-1.0, -1.0, 1.0, 1.0)

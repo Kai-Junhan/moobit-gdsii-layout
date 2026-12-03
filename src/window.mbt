@@ -8,18 +8,33 @@ pub struct PolygonWindowResult {
 }
 
 ///|
-priv struct WindowQuery {
+/// A batch keeps input order. Work includes one shared index, one unit per
+/// requested window, and the traversal work for each individual result.
+#derive(ToJson, Debug)
+pub struct PolygonWindowBatch {
+  results : Array[PolygonWindowResult]
+  index_work_used : Int32
+  work_used : Int32
+}
+
+///|
+priv struct WindowIndex {
   cells : Map[String, Cell]
   bounds : Map[String, Bounds?]
   depths : Map[String, Int32]
   active : Map[String, Bool]
-  polygons : Array[FlatPolygon]
   layer : Int32
   datatype : Int32
-  window : Bounds
-  geometry : Bool
   max_depth : Int32
   mut remaining : Int32
+}
+
+///|
+priv struct WindowQuery {
+  index : WindowIndex
+  polygons : Array[FlatPolygon]
+  window : Bounds
+  geometry : Bool
   mut instances : Int32
   mut blocks : Int32
 }
@@ -51,7 +66,7 @@ pub fn Bounds::new(
 }
 
 ///|
-fn window_spend(ctx : WindowQuery, work : Int32) -> Unit raise LayoutError {
+fn window_spend(ctx : WindowIndex, work : Int32) -> Unit raise LayoutError {
   if work > ctx.remaining {
     fail("polygon window resource budget exceeded")
   }
@@ -158,7 +173,7 @@ fn block_bounds(
 
 ///|
 fn index_polygon_bounds(
-  ctx : WindowQuery,
+  ctx : WindowIndex,
   name : String,
   depth : Int32,
 ) -> Bounds? raise LayoutError {
@@ -225,15 +240,16 @@ fn window_visit_cell(
   t : Transform,
   instance : String,
 ) -> Unit raise LayoutError {
-  window_spend(ctx, 1)
+  let index = ctx.index
+  window_spend(index, 1)
   ctx.instances += 1
-  let cell = ctx.cells[name]
+  let cell = index.cells[name]
   for polygon in cell.polygons {
-    window_spend(ctx, 1)
-    if polygon.layer != ctx.layer || polygon.datatype != ctx.datatype {
+    window_spend(index, 1)
+    if polygon.layer != index.layer || polygon.datatype != index.datatype {
       continue
     }
-    window_spend(ctx, polygon.points.length())
+    window_spend(index, polygon.points.length())
     let points = []
     let mut bounds : Bounds? = None
     for p in polygon.points {
@@ -243,7 +259,7 @@ fn window_visit_cell(
     }
     if overlaps(ctx.window, bounds.unwrap()) {
       if ctx.geometry {
-        window_spend(ctx, points.length() - 1)
+        window_spend(index, points.length() - 1)
         if !ring_touches_window(points, ctx.window) {
           continue
         }
@@ -259,8 +275,8 @@ fn window_visit_cell(
     }
   }
   for reference_index, r in cell.references {
-    window_spend(ctx, 1)
-    if ctx.bounds[r.cell] is Some(child_box) {
+    window_spend(index, 1)
+    if index.bounds[r.cell] is Some(child_box) {
       visit_block(
         ctx,
         t,
@@ -282,7 +298,7 @@ fn visit_block(
   child_box : Bounds,
   instance : String,
 ) -> Unit raise LayoutError {
-  window_spend(ctx, 1)
+  window_spend(ctx.index, 1)
   ctx.blocks += 1
   if !overlaps(ctx.window, block_bounds(t, r, block, child_box)) {
     return
@@ -347,9 +363,55 @@ pub fn query_polygon_window(
   max_depth~ : Int32 = 64,
   geometry~ : Bool = false,
 ) -> PolygonWindowResult raise LayoutError {
+  ignore(Bounds::new(window.min_x, window.min_y, window.max_x, window.max_y))
+  let index = prepare_window_index(
+    library, top, layer, datatype, max_work, max_depth,
+  )
+  let result = visit_polygon_window(index, top, window, geometry, 0)
+  { ..result, work_used: max_work - index.remaining, }
+}
+
+///|
+/// Query a nonempty list of windows for the same top, layer, and datatype.
+/// The result order matches the request order, including empty and repeated
+/// windows. Every result uses the same geometry mode as a single query.
+/// If the combined work exceeds the budget, no results are returned.
+pub fn query_polygon_windows(
+  library : Library,
+  top : String,
+  layer : Int32,
+  datatype : Int32,
+  windows : Array[Bounds],
+  max_work~ : Int32 = 1000000,
+  max_depth~ : Int32 = 64,
+  geometry~ : Bool = false,
+) -> PolygonWindowBatch raise LayoutError {
+  if windows.is_empty() {
+    fail("polygon window batch requires at least one window")
+  }
+  let index = prepare_window_index(
+    library, top, layer, datatype, max_work, max_depth,
+  )
+  let index_work_used = max_work - index.remaining
+  let results = []
+  for window in windows {
+    ignore(Bounds::new(window.min_x, window.min_y, window.max_x, window.max_y))
+    results.push(visit_polygon_window(index, top, window, geometry, 1))
+  }
+  { results, index_work_used, work_used: max_work - index.remaining, }
+}
+
+///|
+fn prepare_window_index(
+  library : Library,
+  top : String,
+  layer : Int32,
+  datatype : Int32,
+  max_work : Int32,
+  max_depth : Int32,
+) -> WindowIndex raise LayoutError {
   validate(library)
   check_layer(layer, datatype)
-  ignore(Bounds::new(window.min_x, window.min_y, window.max_x, window.max_y))
   if max_work < 1 || max_depth < 0 || max_depth > 64 {
     fail("invalid polygon window limits")
   }
@@ -360,28 +422,44 @@ pub fn query_polygon_window(
   if !cells.contains(top) {
     fail("unknown cell: \{top}")
   }
-  let ctx : WindowQuery = {
+  let index : WindowIndex = {
     cells,
     bounds: Map([]),
     depths: Map([]),
     active: Map([]),
-    polygons: [],
     layer,
     datatype,
-    window,
-    geometry,
     max_depth,
     remaining: max_work,
+  }
+  ignore(index_polygon_bounds(index, top, 0))
+  index
+}
+
+///|
+fn visit_polygon_window(
+  index : WindowIndex,
+  top : String,
+  window : Bounds,
+  geometry : Bool,
+  overhead : Int32,
+) -> PolygonWindowResult raise LayoutError {
+  let initial = index.remaining
+  window_spend(index, overhead)
+  let ctx : WindowQuery = {
+    index,
+    polygons: [],
+    window,
+    geometry,
     instances: 0,
     blocks: 0,
   }
-  if index_polygon_bounds(ctx, top, 0) is Some(bounds) &&
-    overlaps(window, bounds) {
+  if index.bounds[top] is Some(bounds) && overlaps(window, bounds) {
     window_visit_cell(ctx, top, identity_transform(), top)
   }
   {
     polygons: ctx.polygons,
-    work_used: max_work - ctx.remaining,
+    work_used: initial - index.remaining,
     visited_instances: ctx.instances,
     tested_array_blocks: ctx.blocks,
   }

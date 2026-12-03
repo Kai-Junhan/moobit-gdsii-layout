@@ -52,6 +52,8 @@ node scripts/gds.mjs extract examples/chip.gds TOP 1 0 1300 1100 1900 1300 windo
 
 包路径为 `gdsii-layout/src`。本地依赖者可调用 `parse`、`write`、`validate`、`top_cells`、`flatten`、`query_polygon_window`、`extract_polygon_window`、`polygon_area` 和 `polygon_bounds`。其中 `extract_polygon_window` 返回可交给 `write` 的 Library。二进制编解码、语义检查与层级几何都在 `src/`。Node.js 负责命令行文件输入和输出。gdstk 与 NumPy 用于独立测试。
 
+`query_polygon_windows` 适用于对同一顶层、图层和数据类型查询多个区域。批量 API 只建立一次单元包围盒索引，按输入顺序返回结果，包括空窗口与重复窗口。`work_used` 是 `index_work_used` 与各窗口工作量之和，其中每个窗口至少计一个工作单位。预算不足时整批返回错误。
+
 - 支持 BOUNDARY、BOX、PATH、TEXT、SREF、AREF 与支持元素的属性。读入时检查记录长度、类型、必需字段、坐标和引用目标。遇到不支持的记录会明确报错。
 - 读入兼容 `ENDLIB` 后补零至下一个 2048 字节边界的文件。写入采用固定时间戳和确定记录顺序，省略尾部填充。原始时间戳及跨元素类型的原记录顺序不会保留。
 - 展开用数据库单位（DBU）。`user_unit` 表示 1 DBU 对应的用户单位数，`precision` 表示 1 DBU 对应的米数。阵列步距按位移除以列数或行数计算，允许分数步距。
