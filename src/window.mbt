@@ -18,14 +18,25 @@ pub struct PolygonWindowBatch {
 }
 
 ///|
+#derive(Eq, Hash, Debug, @json.FromJson)
+pub struct LayerFilter {
+  layer : Int32
+  datatype : Int32
+}
+
+///|
+pub fn LayerFilter::new(layer : Int32, datatype : Int32) -> LayerFilter {
+  { layer, datatype, }
+}
+
+///|
 priv struct WindowIndex {
   cells : Map[String, Cell]
   bounds : Map[String, Bounds?]
   polygons : Map[String, Array[IndexedPolygon]]
   depths : Map[String, Int32]
   active : Map[String, Bool]
-  layer : Int32
-  datatype : Int32
+  layers : Map[LayerFilter, Bool]
   max_depth : Int32
   mut remaining : Int32
 }
@@ -250,7 +261,7 @@ fn index_polygon_bounds(
   let mut subtree_depth = 0
   for polygon in cell.polygons {
     window_spend(ctx, 1)
-    if polygon.layer == ctx.layer && polygon.datatype == ctx.datatype {
+    if ctx.layers.contains(LayerFilter::new(polygon.layer, polygon.datatype)) {
       window_spend(ctx, polygon.points.length())
       let mut bounds : Bounds? = None
       for p in polygon.points {
@@ -422,7 +433,11 @@ pub fn query_polygon_window(
 ) -> PolygonWindowResult raise LayoutError {
   ignore(Bounds::new(window.min_x, window.min_y, window.max_x, window.max_y))
   let index = prepare_window_index(
-    library, top, layer, datatype, max_work, max_depth,
+    library,
+    top,
+    [LayerFilter::new(layer, datatype)],
+    max_work,
+    max_depth,
   )
   let result = visit_polygon_window(index, top, window, geometry, 0)
   { ..result, work_used: max_work - index.remaining, }
@@ -443,12 +458,34 @@ pub fn query_polygon_windows(
   max_depth~ : Int32 = 64,
   geometry~ : Bool = false,
 ) -> PolygonWindowBatch raise LayoutError {
+  query_polygon_windows_on_layers(
+    library,
+    top,
+    [LayerFilter::new(layer, datatype)],
+    windows,
+    max_work~,
+    max_depth~,
+    geometry~,
+  )
+}
+
+///|
+/// Query a window batch across distinct layer and datatype pairs. The order of
+/// windows follows the input and each window retains hierarchy traversal order.
+/// A shared index and all traversals are covered by a single work limit.
+pub fn query_polygon_windows_on_layers(
+  library : Library,
+  top : String,
+  layers : Array[LayerFilter],
+  windows : Array[Bounds],
+  max_work~ : Int32 = 1000000,
+  max_depth~ : Int32 = 64,
+  geometry~ : Bool = false,
+) -> PolygonWindowBatch raise LayoutError {
   if windows.is_empty() {
     fail("polygon window batch requires at least one window")
   }
-  let index = prepare_window_index(
-    library, top, layer, datatype, max_work, max_depth,
-  )
+  let index = prepare_window_index(library, top, layers, max_work, max_depth)
   let index_work_used = max_work - index.remaining
   let results = []
   for window in windows {
@@ -462,15 +499,29 @@ pub fn query_polygon_windows(
 fn prepare_window_index(
   library : Library,
   top : String,
-  layer : Int32,
-  datatype : Int32,
+  filters : Array[LayerFilter],
   max_work : Int32,
   max_depth : Int32,
 ) -> WindowIndex raise LayoutError {
   validate(library)
-  check_layer(layer, datatype)
   if max_work < 1 || max_depth < 0 || max_depth > 64 {
     fail("invalid polygon window limits")
+  }
+  if filters.is_empty() {
+    fail("polygon window query requires at least one layer filter")
+  }
+  if filters.length() > max_work {
+    fail("polygon window resource budget exceeded")
+  }
+  let layers = Map([])
+  for filter in filters {
+    check_layer(filter.layer, filter.datatype)
+    if layers.contains(filter) {
+      fail(
+        "duplicate polygon window layer filter: \{filter.layer}/\{filter.datatype}",
+      )
+    }
+    layers[filter] = true
   }
   let cells = Map([])
   for cell in library.cells {
@@ -485,8 +536,7 @@ fn prepare_window_index(
     polygons: Map([]),
     depths: Map([]),
     active: Map([]),
-    layer,
-    datatype,
+    layers,
     max_depth,
     remaining: max_work,
   }

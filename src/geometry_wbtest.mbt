@@ -538,6 +538,61 @@ test "polygon window batch shares index work and preserves ordered results" {
 }
 
 ///|
+test "window query selects distinct layer and datatype pairs together" {
+  let lib = triangle_library()
+  let leaf = lib.cells[0]
+  let first = leaf.polygons[0]
+  leaf.polygons.push({ ..first, datatype: 3, })
+  leaf.polygons.push({ ..first, layer: 8, })
+  let selected = [LayerFilter::new(8, 2), LayerFilter::new(1, 2)]
+  let hit = Bounds::new(0.0, 0.0, 1.0, 1.0)
+  let miss = Bounds::new(3.0, 1.75, 3.5, 2.0)
+  let batch = query_polygon_windows_on_layers(
+    lib,
+    "LEAF",
+    selected,
+    [hit, miss],
+    geometry=true,
+  )
+  assert_eq(batch.results.length(), 2)
+  let polygons = batch.results[0].polygons
+  assert_eq(polygons.map(p => (p.layer, p.datatype)), [(1, 2), (8, 2)])
+  assert_eq(batch.results[1].polygons.length(), 0)
+  for p in polygons {
+    let single = query_polygon_window(
+      lib,
+      "LEAF",
+      p.layer,
+      p.datatype,
+      hit,
+      geometry=true,
+    )
+    assert_eq(
+      @json.ToJson::to_json(p),
+      @json.ToJson::to_json(single.polygons[0]),
+    )
+  }
+  rejects(() => ignore(query_polygon_windows_on_layers(lib, "LEAF", [], [hit])))
+  rejects(() => {
+    ignore(
+      query_polygon_windows_on_layers(lib, "LEAF", [selected[0], selected[0]], [
+        hit,
+      ]),
+    )
+  })
+  rejects(() => {
+    ignore(
+      query_polygon_windows_on_layers(
+        lib,
+        "LEAF",
+        [LayerFilter::new(1, 32768)],
+        [hit],
+      ),
+    )
+  })
+}
+
+///|
 test "polygon window fails on cyclic graphs, invalid bounds and absolute references" {
   let lib = triangle_library()
   let window = Bounds::new(-1.0, -1.0, 1.0, 1.0)

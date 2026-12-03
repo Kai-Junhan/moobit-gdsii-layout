@@ -72,6 +72,8 @@ node scripts/gds.mjs extract examples/chip.gds TOP 1 0 1300 1100 1900 1300 windo
 
 `query_polygon_windows` 适用于对同一顶层、图层和数据类型查询多个区域。批量 API 只建立一次单元包围盒索引，按输入顺序返回结果，包括空窗口与重复窗口。`work_used` 是 `index_work_used` 与各窗口工作量之和，其中每个窗口至少计一个工作单位。预算不足时整批返回错误。
 
+当一个窗口要对照多个图层时，`query_polygon_windows_on_layers` 接收一组 `LayerFilter::new(layer, datatype)`。每个窗口返回所有选中图层的完整命中，同一轮层级遍历处理各图层。结果保留原遍历顺序，图层过滤条件不可重复。
+
 `layout_inventory` 按图层、数据类型和元素种类统计所选顶层下的实例数量。它在引用图上计算每个单元的总引用次数，只遍历可达的定义，保留重叠和重复实例的计数。统计使用任意精度整数，JSON 用十进制字符串保存这些计数。
 
 - 支持 BOUNDARY、BOX、PATH、TEXT、SREF、AREF 与支持元素的属性。读入时检查记录长度、类型、必需字段、坐标和引用目标。遇到不支持的记录会明确报错。
