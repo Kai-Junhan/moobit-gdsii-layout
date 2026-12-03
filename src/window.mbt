@@ -185,6 +185,18 @@ fn block_bounds(
   child_box : Bounds,
 ) -> Bounds raise LayoutError {
   let mut result : Bounds? = None
+  let (column_span, row_span) = reference_spans(r)
+  let parent_magnitude = t.x.abs() +
+    t.y.abs() +
+    t.scale *
+    (
+      r.origin.x.to_double().abs() +
+      r.origin.y.to_double().abs() +
+      column_span.x.abs() +
+      column_span.y.abs() +
+      row_span.x.abs() +
+      row_span.y.abs()
+    )
   let mut magnitude = 1.0
   for column in [block.first_column, block.last_column] {
     for row in [block.first_row, block.last_row] {
@@ -194,18 +206,7 @@ fn block_bounds(
           result = Some(
             include_point(result, transform_position(instance, x, y)),
           )
-          let size = t.x.abs() +
-            t.y.abs() +
-            t.scale *
-            (
-              r.origin.x.to_double().abs() +
-              r.origin.y.to_double().abs() +
-              r.column_span.x.to_double().abs() +
-              r.column_span.y.to_double().abs() +
-              r.row_span.x.to_double().abs() +
-              r.row_span.y.to_double().abs()
-            ) +
-            instance.scale * (x.abs() + y.abs())
+          let size = parent_magnitude + instance.scale * (x.abs() + y.abs())
           if size > magnitude {
             magnitude = size
           }

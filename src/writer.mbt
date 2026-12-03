@@ -122,11 +122,18 @@ pub fn write(library : Library) -> Bytes raise LayoutError {
         emit_u16(counts, r.columns)
         emit_u16(counts, r.rows)
         append_record(out, 19, 2, counts)
-        emit_xy(out, [
-          r.origin,
-          Point::new(r.origin.x + r.column_span.x, r.origin.y + r.column_span.y),
-          Point::new(r.origin.x + r.row_span.x, r.origin.y + r.row_span.y),
-        ])
+        let (column, row) = match r.array_endpoints {
+          Some(endpoints) => (endpoints.column, endpoints.row)
+          None =>
+            (
+              Point::new(
+                r.origin.x + r.column_span.x,
+                r.origin.y + r.column_span.y,
+              ),
+              Point::new(r.origin.x + r.row_span.x, r.origin.y + r.row_span.y),
+            )
+        }
+        emit_xy(out, [r.origin, column, row])
       } else {
         emit_xy(out, [r.origin])
       }

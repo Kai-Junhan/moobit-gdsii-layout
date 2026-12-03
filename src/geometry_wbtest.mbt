@@ -392,6 +392,36 @@ test "polygon window prunes a billion AREF instances" {
 }
 
 ///|
+test "wide AREF endpoints preserve both signed Int32 extremes" {
+  let lib = triangle_library()
+  let top = Cell::new("TOP")
+  let low = -2147483648
+  let high = 2147483647
+  let reference = Reference::new("LEAF", Point::new(high, low)).with_array_endpoints(
+    3,
+    2,
+    Point::new(low, low),
+    Point::new(high, high),
+  )
+  top.references.push(reference)
+  lib.cells.push(top)
+  let reread = parse(write(lib))
+  assert_true(reread == lib)
+  let expected_path = "TOP/0:LEAF[2,1]"
+  let flat = flatten(reread, "TOP")
+  let rings = flat.polygons.filter(p => p.instance_path == expected_path)
+  assert_eq(rings.length(), 1)
+  let ring = rings[0]
+  close(ring.points[0].x, -715827883.0)
+  close(ring.points[0].y, -0.5)
+  let bounds = Bounds::new(-715827882.5, 0.0, -715827882.5, 0.0)
+  let hits = query_polygon_window(reread, "TOP", 1, 2, bounds, geometry=true)
+  assert_eq(hits.polygons.length(), 1)
+  assert_eq(hits.polygons[0].instance_path, expected_path)
+  assert_eq(hits.polygons[0].points, ring.points)
+}
+
+///|
 test "polygon window handles skewed, fractional and mirrored nested arrays" {
   let lib = triangle_library()
   let middle = Cell::new("MID")

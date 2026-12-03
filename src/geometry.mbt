@@ -87,12 +87,13 @@ fn reference_transform(
   column : Int32,
   row : Int32,
 ) -> Transform raise LayoutError {
+  let (column_span, row_span) = reference_spans(r)
   let x = r.origin.x.to_double() +
-    r.column_span.x.to_double() * column.to_double() / r.columns.to_double() +
-    r.row_span.x.to_double() * row.to_double() / r.rows.to_double()
+    column_span.x * column.to_double() / r.columns.to_double() +
+    row_span.x * row.to_double() / r.rows.to_double()
   let y = r.origin.y.to_double() +
-    r.column_span.y.to_double() * column.to_double() / r.columns.to_double() +
-    r.row_span.y.to_double() * row.to_double() / r.rows.to_double()
+    column_span.y * column.to_double() / r.columns.to_double() +
+    row_span.y * row.to_double() / r.rows.to_double()
   child_transform(t, x, y, r.magnification, r.angle, r.reflection)
 }
 

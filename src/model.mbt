@@ -59,6 +59,14 @@ pub struct Label {
 }
 
 ///|
+/// Original GDSII XY endpoints for an array with a displacement wider than Int32.
+#derive(Eq, Debug, ToJson, @json.FromJson)
+pub struct ArrayEndpoints {
+  column : Point
+  row : Point
+}
+
+///|
 /// AREF steps remain rational: endpoint displacement / count (not count - 1).
 #derive(Eq, Debug, ToJson, @json.FromJson)
 pub struct Reference {
@@ -68,6 +76,7 @@ pub struct Reference {
   rows : Int32
   column_span : Point
   row_span : Point
+  array_endpoints : ArrayEndpoints?
   is_array : Bool
   reflection : Bool
   magnification : Double
@@ -198,6 +207,7 @@ pub fn Reference::new(cell : String, origin : Point) -> Reference {
     rows: 1,
     column_span: Point::new(0, 0),
     row_span: Point::new(0, 0),
+    array_endpoints: None,
     is_array: false,
     reflection: false,
     magnification: 1.0,
@@ -205,5 +215,72 @@ pub fn Reference::new(cell : String, origin : Point) -> Reference {
     absolute_magnification: false,
     absolute_angle: false,
     properties: [],
+  }
+}
+
+///|
+/// Set the encoded array endpoints, using the original span fields whenever
+/// both displacements fit in Int32.
+pub fn Reference::with_array_endpoints(
+  self : Reference,
+  columns : Int32,
+  rows : Int32,
+  column : Point,
+  row : Point,
+) -> Reference {
+  let cx = column.x.to_int64() - self.origin.x.to_int64()
+  let cy = column.y.to_int64() - self.origin.y.to_int64()
+  let rx = row.x.to_int64() - self.origin.x.to_int64()
+  let ry = row.y.to_int64() - self.origin.y.to_int64()
+  let (column_span, row_span, array_endpoints) = if fits_int32(cx) &&
+    fits_int32(cy) &&
+    fits_int32(rx) &&
+    fits_int32(ry) {
+    (
+      Point::new(cx.to_int(), cy.to_int()),
+      Point::new(rx.to_int(), ry.to_int()),
+      None,
+    )
+  } else {
+    (Point::new(0, 0), Point::new(0, 0), Some({ column, row, }))
+  }
+  {
+    ..self,
+    columns,
+    rows,
+    is_array: true,
+    column_span,
+    row_span,
+    array_endpoints,
+  }
+}
+
+///|
+fn fits_int32(value : Int64) -> Bool {
+  value >= -2147483648L && value <= 2147483647L
+}
+
+///|
+fn reference_spans(r : Reference) -> (Position, Position) {
+  match r.array_endpoints {
+    Some(endpoints) => {
+      let x = r.origin.x.to_double()
+      let y = r.origin.y.to_double()
+      (
+        {
+          x: endpoints.column.x.to_double() - x,
+          y: endpoints.column.y.to_double() - y,
+        },
+        {
+          x: endpoints.row.x.to_double() - x,
+          y: endpoints.row.y.to_double() - y,
+        },
+      )
+    }
+    None =>
+      (
+        { x: r.column_span.x.to_double(), y: r.column_span.y.to_double(), },
+        { x: r.row_span.x.to_double(), y: r.row_span.y.to_double(), },
+      )
   }
 }

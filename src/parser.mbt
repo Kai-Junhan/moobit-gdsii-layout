@@ -211,53 +211,39 @@ fn parse_element(
         })
       } else {
         let name = ascii(required(fields, 18, element))
-        let mut columns = 1
-        let mut rows = 1
-        let mut column_span = Point::new(0, 0)
-        let mut row_span = Point::new(0, 0)
-        if element.kind == 11 {
-          if points.length() != 3 {
-            fail("AREF requires three XY points")
-          }
-          let cr = required(fields, 19, element)
-          need(cr, 19, 2, 4)
-          columns = read_u16(cr.data, 0)
-          rows = read_u16(cr.data, 2)
-          // Spans may exceed Int32 even though the encoded endpoints do not.
-          let cx = points[1].x.to_int64() - points[0].x.to_int64()
-          let cy = points[1].y.to_int64() - points[0].y.to_int64()
-          let rx = points[2].x.to_int64() - points[0].x.to_int64()
-          let ry = points[2].y.to_int64() - points[0].y.to_int64()
-          if cx < -2147483648L ||
-            cx > 2147483647L ||
-            cy < -2147483648L ||
-            cy > 2147483647L ||
-            rx < -2147483648L ||
-            rx > 2147483647L ||
-            ry < -2147483648L ||
-            ry > 2147483647L {
-            fail("AREF span exceeds supported Int32 displacement")
-          }
-          column_span = Point::new(cx.to_int(), cy.to_int())
-          row_span = Point::new(rx.to_int(), ry.to_int())
-        } else if points.length() != 1 {
-          fail("SREF requires one XY point")
+        let expected_points = if element.kind == 11 { 3 } else { 1 }
+        if points.length() != expected_points {
+          fail(
+            if element.kind == 11 {
+              "AREF requires three XY points"
+            } else {
+              "SREF requires one XY point"
+            },
+          )
         }
-        cell.references.push({
-          cell: name,
-          origin: points[0],
-          columns,
-          rows,
-          column_span,
-          row_span,
-          is_array: element.kind == 11,
+        let reference = {
+          ..Reference::new(name, points[0]),
           reflection,
           magnification,
           angle,
           absolute_magnification,
           absolute_angle,
           properties,
-        })
+        }
+        cell.references.push(
+          if element.kind == 11 {
+            let cr = required(fields, 19, element)
+            need(cr, 19, 2, 4)
+            reference.with_array_endpoints(
+              read_u16(cr.data, 0),
+              read_u16(cr.data, 2),
+              points[1],
+              points[2],
+            )
+          } else {
+            reference
+          },
+        )
       }
     }
     _ => fail("unsupported element")

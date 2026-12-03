@@ -72,6 +72,7 @@ node scripts/gds.mjs extract examples/chip.gds TOP 1 0 1300 1100 1900 1300 windo
 - 支持 BOUNDARY、BOX、PATH、TEXT、SREF、AREF 与支持元素的属性。读入时检查记录长度、类型、必需字段、坐标和引用目标。遇到不支持的记录会明确报错。
 - 读入兼容 `ENDLIB` 后补零至下一个 2048 字节边界的文件。写入采用固定时间戳和确定记录顺序，省略尾部填充。原始时间戳及跨元素类型的原记录顺序不会保留。
 - 展开用数据库单位（DBU）。`user_unit` 表示 1 DBU 对应的用户单位数，`precision` 表示 1 DBU 对应的米数。阵列步距按位移除以列数或行数计算，允许分数步距。
+- AREF 原点和端点均按有符号 Int32 DBU 编码，两点间位移可以超出 Int32。普通阵列的 JSON 继续用 `column_span` 和 `row_span`。较宽的阵列用 `array_endpoints` 保存绝对 `column` 和 `row` 端点，此时两个 span 字段均为零。MoonBit 调用方可用 `Reference::with_array_endpoints` 自动选择表示。
 - 支持相对旋转、缩放、镜像和嵌套阵列。绝对 STRANS 标记可读写，展开遇到该标记会报错。展开检查循环、深度和工作量，工作量按单元实例、元素和顶点计数。
 - PATH 输出中心线、宽度和端部扩展，负 WIDTH 表示宽度随层级不变。包围盒与面积只统计多边形，重叠部分按元素分别计入。无多边形时包围盒是 `null`。
 - 默认输入上限 16 MiB、记录上限 100 万、展开深度 64、展开工作量 100 万。此版本覆盖上述 GDSII 子集，完整记录集、路径轮廓和版图规则检查尚未实现。

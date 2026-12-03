@@ -131,17 +131,32 @@ pub fn validate(library : Library) -> Unit raise LayoutError {
           r.columns != 1 ||
           r.rows != 1 ||
           r.column_span != Point::new(0, 0) ||
-          r.row_span != Point::new(0, 0)
+          r.row_span != Point::new(0, 0) ||
+          r.array_endpoints is Some(_)
         ) {
         fail("SREF must not contain array spacing")
+      }
+      if r.array_endpoints is Some(endpoints) {
+        if r.column_span != Point::new(0, 0) || r.row_span != Point::new(0, 0) {
+          fail("AREF cannot specify both spans and wide endpoints")
+        }
+        let canonical = r.with_array_endpoints(
+          r.columns,
+          r.rows,
+          endpoints.column,
+          endpoints.row,
+        )
+        if canonical.array_endpoints is None {
+          fail(
+            "AREF endpoints fit in Int32 spans; use column_span and row_span",
+          )
+        }
+        continue
       }
       for delta in [r.column_span, r.row_span] {
         let x = r.origin.x.to_int64() + delta.x.to_int64()
         let y = r.origin.y.to_int64() + delta.y.to_int64()
-        if x < -2147483648L ||
-          x > 2147483647L ||
-          y < -2147483648L ||
-          y > 2147483647L {
+        if !fits_int32(x) || !fits_int32(y) {
           fail("AREF endpoint exceeds Int32")
         }
       }

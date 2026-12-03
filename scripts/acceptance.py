@@ -316,6 +316,53 @@ def check_dense_window():
                 sha256=hashlib.sha256(gds.read_bytes()).hexdigest())
 
 
+def check_wide_array():
+    lib = gdstk.Library(unit=1e-6, precision=1e-9)
+    leaf = lib.new_cell("LEAF")
+    leaf.add(gdstk.rectangle((0, 0), (0.4, 0.3), layer=1))
+    top = lib.new_cell("TOP")
+    top.add(gdstk.Reference(leaf, origin=(-1_800_000, 0), columns=2, rows=2,
+                            spacing=(1_500_000, 0.8)))
+    source = OUT / "wide-array.gds"
+    lib.write_gds(source)
+    library = json.loads(cli("inspect", source))["library"]
+    ref = next(cell for cell in library["cells"] if cell["name"] == "TOP")["references"][0]
+    require(ref.get("array_endpoints") == {
+        "column": {"x": 1_200_000_000, "y": 0}, "row": {"x": -1_800_000_000, "y": 1600},
+    }, "lost wide array endpoints")
+    hit = json.loads(cli("query", source, "TOP", "1", "0", "-299999990", "810",
+                         "-299999980", "820", "150", "--geometry"))
+    require([p["instance_path"] for p in hit["polygons"]] == ["TOP/0:LEAF[1,1]"],
+            "incorrect wide array window instance")
+    require(hit["polygons"][0]["points"][0] == {"x": -300_000_000, "y": 800},
+            "incorrect wide array world coordinates")
+
+    normalized = OUT / "wide-array-roundtrip.gds"
+    cli("roundtrip", source, normalized)
+    original = gdstk.read_gds(source)
+    rewritten = gdstk.read_gds(normalized)
+
+    def polygon_origins(layout):
+        return sorted(tuple(round(v * layout.unit / layout.precision) for v in polygon.bounding_box()[0])
+                      for polygon in layout.top_level()[0].get_polygons())
+
+    origins = [(-1_800_000_000, 0), (-1_800_000_000, 800), (-300_000_000, 0), (-300_000_000, 800)]
+    require(polygon_origins(original) == polygon_origins(rewritten) == origins, "wide array roundtrip moved instances")
+    model = OUT / "wide-array.json"
+    model.write_text(json.dumps(library, indent=2), encoding="utf-8")
+    created = OUT / "wide-array-from-json.gds"
+    cli("create", model, created)
+    require(created.read_bytes() == normalized.read_bytes(), "wide endpoint JSON did not roundtrip")
+    ref["column_span"]["x"] = 1
+    model.write_text(json.dumps(library), encoding="utf-8")
+    invalid = OUT / "wide-array-ambiguous.gds"
+    cli("create", model, invalid, expected=1)
+    require(not invalid.exists() and "cannot specify both spans and wide endpoints" in COMMANDS[-1]["stderr"],
+            "conflicting AREF coordinates failed without a clear diagnostic")
+    return dict(file=source.relative_to(ROOT).as_posix(), endpoints=ref["array_endpoints"],
+                instance_path=hit["polygons"][0]["instance_path"], origins_dbu=origins)
+
+
 def check_stream_padding(gds):
     canonical = gds.read_bytes()
     require(canonical[-4:] == bytes.fromhex("00040400"), "fixture is missing ENDLIB")
@@ -386,6 +433,7 @@ def main():
     stream_padding = check_stream_padding(gds)
     binary_transport = check_binary_transport()
     dense_window = check_dense_window()
+    wide_array = check_wide_array()
     oracle = json.loads(record([sys.executable, "scripts/validate_oracle.py"]))
     oracle_report_path = Path(oracle["report"])
     oracle_report = json.loads(oracle_report_path.read_text(encoding="utf-8"))
@@ -401,6 +449,7 @@ def main():
                   command_log=(OUT / "commands.json").relative_to(ROOT).as_posix(),
                   window=window, fragment_coordinates=fragment_coordinates,
                   stream_padding=stream_padding, binary_transport=binary_transport, dense_window=dense_window,
+                  wide_array=wide_array,
                   oracle=oracle_report)
     (OUT / "report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(f"PASS {OUT / 'report.json'}")
