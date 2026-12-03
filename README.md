@@ -38,6 +38,21 @@ node scripts/render-svg.mjs examples/chip.gds TOP examples/window.svg --window 1
 
 PATH 与 TEXT 仍可用 `flatten` 查看。查询检查循环、深度和预算，失败时返回错误。大窗口或密集重叠阵列仍可能触发预算。
 
+对同一顶层和图层执行一组抽检时，将窗口写成 JSON 数组。例如保存以下内容为 `windows.json`。
+
+```json
+[
+  {"min_x": 1300, "min_y": 1100, "max_x": 1900, "max_y": 1300},
+  {"min_x": 3700, "min_y": 2100, "max_x": 4300, "max_y": 2300}
+]
+```
+
+```sh
+node scripts/gds.mjs query-batch examples/chip.gds TOP 1 0 windows.json 150 --geometry
+```
+
+返回的 `results` 与窗口一一对应，每项包含命中与工作量计数。预算适用于整个批次。
+
 ## 导出版图片段
 
 ```sh

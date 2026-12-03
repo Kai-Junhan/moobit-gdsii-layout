@@ -72,6 +72,16 @@ fn check_json_numbers(value : Json, allow_real : Bool) -> Unit raise {
 }
 
 ///|
+fn window_bounds(request : Json) -> @layout.Bounds raise {
+  @layout.Bounds::new(
+    @json.from_json(field(request, "min_x")),
+    @json.from_json(field(request, "min_y")),
+    @json.from_json(field(request, "max_x")),
+    @json.from_json(field(request, "max_y")),
+  )
+}
+
+///|
 fn run(request : Json) -> Json raise {
   check_json_numbers(request, false)
   let operation : String = @json.from_json(field(request, "operation"))
@@ -87,39 +97,59 @@ fn run(request : Json) -> Json raise {
         "top_cells": @json.ToJson::to_json(@layout.top_cells(library)),
       }
     "roundtrip" => binary_result(library)
-    "query" | "extract" => {
+    "query" | "query-batch" | "extract" => {
       let top : String = @json.from_json(field(request, "top"))
       let layer : Int32 = @json.from_json(field(request, "layer"))
       let datatype : Int32 = @json.from_json(field(request, "datatype"))
-      let window = @layout.Bounds::new(
-        @json.from_json(field(request, "min_x")),
-        @json.from_json(field(request, "min_y")),
-        @json.from_json(field(request, "max_x")),
-        @json.from_json(field(request, "max_y")),
-      )
       let max_work = optional_int(request, "max_work", 1000000)
-      if operation == "extract" {
-        return binary_result(
-          @layout.extract_polygon_window(
+      match operation {
+        "query-batch" => {
+          let windows = match field(request, "windows") {
+            Array(values) => values
+            _ => raise Failure::Failure("windows must be a JSON array")
+          }
+          if windows.length() > max_work {
+            raise Failure::Failure("polygon window resource budget exceeded")
+          }
+          let bounds = []
+          for window in windows {
+            bounds.push(window_bounds(window))
+          }
+          let result = @layout.query_polygon_windows(
             library,
             top,
             layer,
             datatype,
-            window,
+            bounds,
             max_work~,
-          ),
-        )
+            geometry=@json.from_json(field(request, "geometry")),
+          )
+          @json.ToJson::to_json(result)
+        }
+        "extract" =>
+          binary_result(
+            @layout.extract_polygon_window(
+              library,
+              top,
+              layer,
+              datatype,
+              window_bounds(request),
+              max_work~,
+            ),
+          )
+        _ => {
+          let result = @layout.query_polygon_window(
+            library,
+            top,
+            layer,
+            datatype,
+            window_bounds(request),
+            max_work~,
+            geometry=@json.from_json(field(request, "geometry")),
+          )
+          @json.ToJson::to_json(result)
+        }
       }
-      let result = @layout.query_polygon_window(
-        library,
-        top,
-        layer,
-        datatype,
-        window,
-        max_work~,
-        geometry=@json.from_json(field(request, "geometry")),
-      )
-      @json.ToJson::to_json(result)
     }
     "flatten" => {
       let top : String = @json.from_json(field(request, "top"))

@@ -101,11 +101,60 @@ def check_large_window():
     record([*render, empty, "--window", "9", *view[2:], "150"])
     require(ET.parse(empty).find(".//svg:polygon", ns) is None, "empty window produced geometry")
     fragment = check_window_fragment(gds, view[1:], expected)
+    batch = check_window_batch(gds)
     return dict(array_instances=32767**2, gds_bytes=gds.stat().st_size,
                 sha256=hashlib.sha256(gds.read_bytes()).hexdigest(), request=args[3:], result=result, geometry=geometry,
-                fragment=fragment,
+                fragment=fragment, batch=batch,
                 preview=dict(file=preview.relative_to(ROOT).as_posix(), view_box=svg.get("viewBox"),
                              polygons=len(shapes), sha256=hashlib.sha256(original).hexdigest()))
+
+
+def check_window_batch(source):
+    windows = [
+        dict(min_x=1300.5, min_y=1100, max_x=1900, max_y=1300),
+        dict(min_x=-300, min_y=-300, max_x=-100, max_y=-100),
+        dict(min_x=39_319_201, min_y=32_766_001, max_x=39_319_202, max_y=32_766_002),
+    ]
+    windows.append(windows[0])
+    manifest = OUT / "window-batch.json"
+    manifest.write_text(json.dumps(windows, indent=2), encoding="utf-8")
+    request = ["query-batch", source, "TOP", "1", "0", manifest]
+    batch = json.loads(cli(*request, "--geometry"))
+    require(len(batch["results"]) == len(windows), "batch lost windows")
+    paths = [[p["instance_path"] for p in result["polygons"]] for result in batch["results"]]
+    require(paths == [["TOP/0:TILE[0,0]/0:UNIT[1,1]"], [], ["TOP/0:TILE[0,0]/0:UNIT[32766,32766]"],
+                      ["TOP/0:TILE[0,0]/0:UNIT[1,1]"]], "unexpected ordered batch paths")
+    separate_work = 0
+    for window, result in zip(windows, batch["results"]):
+        individual = json.loads(cli("query", source, "TOP", "1", "0",
+                                    *map(str, window.values()), "--geometry"))
+        separate_work += individual["work_used"]
+        individual["work_used"] += 1 - batch["index_work_used"]
+        require(individual == result, "batch query did not preserve individual results")
+    require(batch["work_used"] == batch["index_work_used"] + sum(r["work_used"] for r in batch["results"]),
+            "batch budget accounting mismatch")
+    require(batch["work_used"] < separate_work, "batch did not reduce work")
+    require(json.loads(cli(*request, str(batch["work_used"]), "--geometry")) == batch,
+            "batch changed at its exact budget")
+    failed = json.loads(cli(*request, str(batch["work_used"] - 1), "--geometry", expected=1))
+    require("resource budget exceeded" in failed["error"] and "results" not in failed,
+            "batch failure returned partial results")
+    invalid = OUT / "window-batch-invalid.json"
+    invalid.write_text(json.dumps([windows[0], dict(min_x=1, min_y=2, max_x=0, max_y=3)]), encoding="utf-8")
+    failed = json.loads(cli(*request[:-1], invalid, expected=1))
+    require("invalid polygon query window" in failed["error"] and "results" not in failed,
+            "invalid window returned partial results")
+    for name, value, message in [
+        ("empty", [], "at least one window"),
+        ("object", windows[0], "must be a JSON array"),
+        ("missing-coordinate", [{"min_x": 0}], "missing request field: min_y"),
+    ]:
+        invalid = OUT / f"window-batch-{name}.json"
+        invalid.write_text(json.dumps(value), encoding="utf-8")
+        failed = json.loads(cli(*request[:-1], invalid, expected=1))
+        require(message in failed["error"], f"missing batch diagnostic for {name}")
+    return dict(paths=paths, work_used=batch["work_used"], separate_work=separate_work,
+                index_work_used=batch["index_work_used"], input=manifest.relative_to(ROOT).as_posix())
 
 
 def require_fragment_rejection(source, bounds, output, message, *budget):
