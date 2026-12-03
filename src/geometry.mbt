@@ -29,12 +29,24 @@ fn transform_position(
   x : Double,
   y : Double,
 ) -> Position raise LayoutError {
-  let radians = t.angle % 360.0 * @math.PI / 180.0
-  let c = @math.cos(radians)
-  let s = @math.sin(radians)
   let yy = if t.reflection { -y } else { y }
-  let px = t.x + t.scale * (c * x - s * yy)
-  let py = t.y + t.scale * (s * x + c * yy)
+  let angle = t.angle % 360.0
+  let (rx, ry) = if angle == 0.0 {
+    (x, yy)
+  } else if angle == 90.0 || angle == -270.0 {
+    (-yy, x)
+  } else if angle == 180.0 || angle == -180.0 {
+    (-x, -yy)
+  } else if angle == 270.0 || angle == -90.0 {
+    (yy, -x)
+  } else {
+    let radians = angle * @math.PI / 180.0
+    let c = @math.cos(radians)
+    let s = @math.sin(radians)
+    (c * x - s * yy, s * x + c * yy)
+  }
+  let px = t.x + t.scale * rx
+  let py = t.y + t.scale * ry
   if !finite(px) || !finite(py) {
     fail("nonfinite transformed coordinate")
   }

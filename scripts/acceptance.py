@@ -9,6 +9,8 @@ import subprocess
 import sys
 import xml.etree.ElementTree as ET
 
+import gdstk
+
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "validation/runs" / datetime.datetime.now().strftime("acceptance-%Y%m%d-%H%M%S-%f")
 OUT.mkdir(parents=True)
@@ -42,6 +44,7 @@ def check_large_window():
     leaf, tile, top = model["cells"]
     leaf["paths"].clear()
     leaf["labels"].clear()
+    leaf["polygons"][0]["properties"] = [{"attribute": 7, "value": "metal"}]
     top["references"] = top["references"][:1]
     tile["references"][0].update(columns=32767, rows=32767,
         column_span={"x": 39_320_400, "y": 0}, row_span={"x": 0, "y": 32_767_000})
@@ -97,10 +100,103 @@ def check_large_window():
     empty = OUT / "empty-window.svg"
     record([*render, empty, "--window", "9", *view[2:], "150"])
     require(ET.parse(empty).find(".//svg:polygon", ns) is None, "empty window produced geometry")
+    fragment = check_window_fragment(gds, view[1:], expected)
     return dict(array_instances=32767**2, gds_bytes=gds.stat().st_size,
                 sha256=hashlib.sha256(gds.read_bytes()).hexdigest(), request=args[3:], result=result, geometry=geometry,
+                fragment=fragment,
                 preview=dict(file=preview.relative_to(ROOT).as_posix(), view_box=svg.get("viewBox"),
                              polygons=len(shapes), sha256=hashlib.sha256(original).hexdigest()))
+
+
+def require_fragment_rejection(source, bounds, output, message, *budget):
+    cli("extract", source, "TOP", *bounds, output, *budget, expected=1)
+    require(not output.exists() and message in COMMANDS[-1]["stderr"],
+            f"missing rejection without output: {message}")
+
+
+def check_window_fragment(source, bounds, expected):
+    fragment = OUT / "large-array-window.gds"
+    summary = json.loads(cli("extract", source, "TOP", *bounds, fragment, "150"))
+    data = fragment.read_bytes()
+    require(summary["bytes"] == len(data), "fragment byte count mismatch")
+    original = gdstk.read_gds(source)
+    extracted = gdstk.read_gds(fragment)
+    require(extracted.unit == original.unit and extracted.precision == original.precision,
+            "fragment changed database units")
+    require(len(extracted.cells) == 1 and extracted.cells[0].name == "TOP", "wrong fragment cell")
+    cell = extracted.cells[0]
+    require(not (cell.paths or cell.labels or cell.references), "unexpected fragment elements")
+    require(len(cell.polygons) == 1, "expected exactly one fragment polygon")
+    polygon = cell.polygons[0]
+    require((polygon.layer, polygon.datatype) == (1, 0), "fragment changed layer or datatype")
+    require((polygon.get_gds_property(7) or "").rstrip("\x00") == "metal", "fragment lost property")
+    scale = extracted.unit / extracted.precision
+    require([tuple(round(v * scale, 8) for v in point) for point in polygon.points] == expected[:-1],
+            "fragment lost or clipped vertices")
+    cli("extract", source, "TOP", *bounds, fragment, "150", expected=1)
+    require(fragment.read_bytes() == data and "Output already exists" in COMMANDS[-1]["stderr"],
+            "fragment overwrote output")
+    require_fragment_rejection(source, bounds, OUT / "fragment-budget.gds", "resource budget exceeded", "2")
+    empty = OUT / "fragment-empty.gds"
+    cli("extract", source, "TOP", "9", *bounds[1:], empty)
+    empty_cells = gdstk.read_gds(empty).cells
+    require(len(empty_cells) == 1 and empty_cells[0].name == "TOP" and not empty_cells[0].polygons,
+            "empty fragment must contain an empty TOP")
+    return dict(bytes=len(data), file=fragment.relative_to(ROOT).as_posix(),
+                sha256=hashlib.sha256(data).hexdigest(), vertices_dbu=expected)
+
+
+def check_fragment_coordinates():
+    model = json.loads((ROOT / "examples/chip.json").read_text(encoding="utf-8-sig"))
+    leaf, _, top = model["cells"]
+    model["cells"] = [leaf, top]
+    leaf["polygons"] = leaf["polygons"][:1]
+    polygon = leaf["polygons"][0]
+    polygon["kind"] = "box"
+    top["references"] = top["references"][:1]
+    reference = top["references"][0]
+    reference.update(cell="UNIT", angle=90.0)
+
+    def make_source(name):
+        model_path = OUT / f"fragment-{name}.json"
+        model_path.write_text(json.dumps(model), encoding="utf-8")
+        path = OUT / f"fragment-{name}-source.gds"
+        cli("create", model_path, path)
+        return path
+
+    output = OUT / "fragment-rotated.gds"
+    cli("extract", make_source("rotated"), "TOP", "1", "0", "-400", "0", "0", "800", output)
+    rotated = gdstk.read_gds(output)
+    ring = [tuple(round(v * rotated.unit / rotated.precision, 8) for v in point)
+            for point in rotated.cells[0].polygons[0].points]
+    require(ring == [(0, 0), (0, 800), (-400, 800), (-400, 0)], "wrong quarter-turn BOX vertices")
+    reference.update(angle=0.0, is_array=True, columns=4, column_span={"x": 5, "y": 0})
+    require_fragment_rejection(make_source("fractional"), ["1", "0", "0", "0", "804", "400"],
+                               OUT / "fragment-fractional.gds", "not an integer DBU at TOP/0:UNIT")
+    reference.update(is_array=False, columns=1, column_span={"x": 0, "y": 0},
+                     origin={"x": 2147483647, "y": 0})
+    require_fragment_rejection(make_source("overflow"), ["1", "0", "2147483647", "0", "2147484447", "400"],
+                               OUT / "fragment-overflow.gds", "outside Int32 at TOP/0:UNIT")
+    reference.update(is_array=True, origin={"x": 0, "y": 0}, columns=260, column_span={"x": 260, "y": 0})
+    polygon["properties"] = [{"attribute": 7, "value": "A" * 65529}]
+    require_fragment_rejection(make_source("oversize"), ["1", "0", "0", "0", "1060", "400"],
+                               OUT / "fragment-oversize.gds", "fragment exceeds 16 MiB")
+    reference.update(columns=4000, column_span={"x": 4000, "y": 0})
+    polygon["properties"] = [{"attribute": i, "value": "A"} for i in range(1, 128)]
+    require_fragment_rejection(make_source("record-limit"), ["1", "0", "0", "0", "4800", "400"],
+                               OUT / "fragment-record-limit.gds", "fragment exceeds 1000000 records")
+
+    reference.update(is_array=False, columns=1, column_span={"x": 0, "y": 0})
+    polygon.update(kind="boundary", points=[polygon["points"][i] for i in (0, 1, 3, 0)], properties=[])
+    source = make_source("triangle")
+    bounds = ["1", "0", "700", "350", "790", "390"]
+    require(len(json.loads(cli("query", source, "TOP", *bounds))["polygons"]) == 1,
+            "triangle fixture must produce a bounding-box hit")
+    output = OUT / "fragment-triangle.gds"
+    cli("extract", source, "TOP", *bounds, output)
+    require(not gdstk.read_gds(output).cells[0].polygons, "fragment included bounding-box-only hit")
+    return dict(quarter_turn_vertices_dbu=ring, fractional_rejected=True, overflow_rejected=True,
+                oversize_rejected=True, record_limit_rejected=True, bbox_false_positive_excluded=True)
 
 
 def check_binary_transport():
@@ -209,6 +305,7 @@ def main():
     record(["node", "scripts/render-svg.mjs", gds, "TOP", preview])
     require(len(ET.parse(preview).findall(".//{http://www.w3.org/2000/svg}polygon")) == 48, "wrong preview polygon count")
     window = check_large_window()
+    fragment_coordinates = check_fragment_coordinates()
     stream_padding = check_stream_padding(gds)
     binary_transport = check_binary_transport()
     oracle = json.loads(record([sys.executable, "scripts/validate_oracle.py"]))
@@ -224,7 +321,8 @@ def main():
                   example_sha256=hashlib.sha256(gds.read_bytes()).hexdigest(),
                   oracle_report=oracle_report_path.relative_to(ROOT).as_posix(),
                   command_log=(OUT / "commands.json").relative_to(ROOT).as_posix(),
-                  window=window, stream_padding=stream_padding, binary_transport=binary_transport,
+                  window=window, fragment_coordinates=fragment_coordinates,
+                  stream_padding=stream_padding, binary_transport=binary_transport,
                   oracle=oracle_report)
     (OUT / "report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(f"PASS {OUT / 'report.json'}")

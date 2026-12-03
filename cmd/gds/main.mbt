@@ -87,7 +87,7 @@ fn run(request : Json) -> Json raise {
         "top_cells": @json.ToJson::to_json(@layout.top_cells(library)),
       }
     "roundtrip" => binary_result(library)
-    "query" => {
+    "query" | "extract" => {
       let top : String = @json.from_json(field(request, "top"))
       let layer : Int32 = @json.from_json(field(request, "layer"))
       let datatype : Int32 = @json.from_json(field(request, "datatype"))
@@ -97,13 +97,26 @@ fn run(request : Json) -> Json raise {
         @json.from_json(field(request, "max_x")),
         @json.from_json(field(request, "max_y")),
       )
+      let max_work = optional_int(request, "max_work", 1000000)
+      if operation == "extract" {
+        return binary_result(
+          @layout.extract_polygon_window(
+            library,
+            top,
+            layer,
+            datatype,
+            window,
+            max_work~,
+          ),
+        )
+      }
       let result = @layout.query_polygon_window(
         library,
         top,
         layer,
         datatype,
         window,
-        max_work=optional_int(request, "max_work", 1000000),
+        max_work~,
         geometry=@json.from_json(field(request, "geometry")),
       )
       @json.ToJson::to_json(result)

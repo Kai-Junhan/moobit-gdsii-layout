@@ -38,9 +38,19 @@ node scripts/render-svg.mjs examples/chip.gds TOP examples/window.svg --window 1
 
 PATH 与 TEXT 仍可用 `flatten` 查看。查询检查循环、深度和预算，失败时返回错误。大窗口或密集重叠阵列仍可能触发预算。
 
+## 导出版图片段
+
+```sh
+node scripts/gds.mjs extract examples/chip.gds TOP 1 0 1300 1100 1900 1300 window.gds 150
+```
+
+`extract INPUT TOP LAYER DATATYPE MIN_X MIN_Y MAX_X MAX_Y OUTPUT [MAX_WORK]` 用实际几何判断相交，并把命中的完整多边形写入名为 `TOP`（对应命令中的顶层单元名）的单一单元。输出保留源单位、世界坐标、图层、数据类型和多边形属性。所有命中以 BOUNDARY 写入，包括源 BOX。窗口只用于选择多边形，实例路径可通过同窗口的 `query --geometry` 查看。无命中时写入空单元。
+
+每个结果坐标必须已是原 DBU 网格上的 Int32 整数，超范围或分数坐标会带实例路径报错。直角旋转直接变换坐标。一般旋转和分数阵列间距仍使用 Double，计算结果若有小数，导出会失败。输出上限为 16 MiB 和 100 万条记录，目标路径须尚不存在。
+
 ## MoonBit API
 
-包路径为 `gdsii-layout/src`。本地依赖者可调用 `parse`、`write`、`validate`、`top_cells`、`flatten`、`query_polygon_window`、`polygon_area` 和 `polygon_bounds`。二进制编解码、语义检查与层级几何都在 `src/`。Node.js 负责命令行文件输入和输出。gdstk 与 NumPy 用于独立测试。
+包路径为 `gdsii-layout/src`。本地依赖者可调用 `parse`、`write`、`validate`、`top_cells`、`flatten`、`query_polygon_window`、`extract_polygon_window`、`polygon_area` 和 `polygon_bounds`。其中 `extract_polygon_window` 返回可交给 `write` 的 Library。二进制编解码、语义检查与层级几何都在 `src/`。Node.js 负责命令行文件输入和输出。gdstk 与 NumPy 用于独立测试。
 
 - 支持 BOUNDARY、BOX、PATH、TEXT、SREF、AREF 与支持元素的属性。读入时检查记录长度、类型、必需字段、坐标和引用目标。遇到不支持的记录会明确报错。
 - 读入兼容 `ENDLIB` 后补零至下一个 2048 字节边界的文件。写入采用固定时间戳和确定记录顺序，省略尾部填充。原始时间戳及跨元素类型的原记录顺序不会保留。
