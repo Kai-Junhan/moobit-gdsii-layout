@@ -1,0 +1,9 @@
+import {
+  "gdsii-layout/src" @layout,
+  "moonbitlang/core/json",
+  "moonbitlang/core/debug",
+}
+
+supported_targets = "js"
+
+pkgtype(kind: "executable")

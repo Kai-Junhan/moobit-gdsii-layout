@@ -1,0 +1,202 @@
+{
+  "name": "CHIP_DEMO",
+  "version": 600,
+  "user_unit": 0.001,
+  "precision": 1e-09,
+  "cells": [
+    {
+      "name": "UNIT",
+      "polygons": [
+        {
+          "layer": 1,
+          "datatype": 0,
+          "points": [
+            {
+              "x": 0,
+              "y": 0
+            },
+            {
+              "x": 800,
+              "y": 0
+            },
+            {
+              "x": 800,
+              "y": 400
+            },
+            {
+              "x": 0,
+              "y": 400
+            },
+            {
+              "x": 0,
+              "y": 0
+            }
+          ],
+          "kind": "boundary",
+          "properties": []
+        },
+        {
+          "layer": 2,
+          "datatype": 0,
+          "points": [
+            {
+              "x": 300,
+              "y": -100
+            },
+            {
+              "x": 500,
+              "y": -100
+            },
+            {
+              "x": 500,
+              "y": 500
+            },
+            {
+              "x": 300,
+              "y": 500
+            },
+            {
+              "x": 300,
+              "y": -100
+            }
+          ],
+          "kind": "boundary",
+          "properties": []
+        }
+      ],
+      "paths": [
+        {
+          "layer": 3,
+          "datatype": 0,
+          "points": [
+            {
+              "x": 100,
+              "y": 200
+            },
+            {
+              "x": 700,
+              "y": 200
+            }
+          ],
+          "width": 80,
+          "path_type": 2,
+          "begin_extension": 0,
+          "end_extension": 0,
+          "properties": [
+            {
+              "attribute": 1,
+              "value": "metal-route"
+            }
+          ]
+        }
+      ],
+      "labels": [
+        {
+          "layer": 10,
+          "texttype": 0,
+          "text": "UNIT",
+          "origin": {
+            "x": 0,
+            "y": 600
+          },
+          "presentation": 5,
+          "reflection": false,
+          "magnification": 1.0,
+          "angle": 0.0,
+          "absolute_magnification": false,
+          "absolute_angle": false,
+          "properties": []
+        }
+      ],
+      "references": []
+    },
+    {
+      "name": "TILE",
+      "polygons": [],
+      "paths": [],
+      "labels": [],
+      "references": [
+        {
+          "cell": "UNIT",
+          "origin": {
+            "x": 0,
+            "y": 0
+          },
+          "columns": 4,
+          "rows": 3,
+          "column_span": {
+            "x": 4800,
+            "y": 0
+          },
+          "row_span": {
+            "x": 0,
+            "y": 3000
+          },
+          "is_array": true,
+          "reflection": false,
+          "magnification": 1.0,
+          "angle": 0.0,
+          "absolute_magnification": false,
+          "absolute_angle": false,
+          "properties": []
+        }
+      ]
+    },
+    {
+      "name": "TOP",
+      "polygons": [],
+      "paths": [],
+      "labels": [],
+      "references": [
+        {
+          "cell": "TILE",
+          "origin": {
+            "x": 0,
+            "y": 0
+          },
+          "columns": 1,
+          "rows": 1,
+          "column_span": {
+            "x": 0,
+            "y": 0
+          },
+          "row_span": {
+            "x": 0,
+            "y": 0
+          },
+          "is_array": false,
+          "reflection": false,
+          "magnification": 1.0,
+          "angle": 0.0,
+          "absolute_magnification": false,
+          "absolute_angle": false,
+          "properties": []
+        },
+        {
+          "cell": "TILE",
+          "origin": {
+            "x": 6000,
+            "y": 0
+          },
+          "columns": 1,
+          "rows": 1,
+          "column_span": {
+            "x": 0,
+            "y": 0
+          },
+          "row_span": {
+            "x": 0,
+            "y": 0
+          },
+          "is_array": false,
+          "reflection": true,
+          "magnification": 1.0,
+          "angle": 90.0,
+          "absolute_magnification": false,
+          "absolute_angle": false,
+          "properties": []
+        }
+      ]
+    }
+  ]
+}

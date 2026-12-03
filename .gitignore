@@ -1,0 +1,18 @@
+_build/
+pkg.generated.mbti
+.tools/
+.mooncakes/
+__pycache__/
+validation/runs/
+
+# Local contest archive and third-party research snapshots
+/research/
+/docs/申报稿.md
+/scripts/fetch_references.py
+/scripts/fetch_delivery_refs.py
+/docs/审核经验与选题约束.md
+/docs/500元支持金-流程与方案.md
+/examples/rebuilt.gds
+/examples/normalized.gds
+/examples/preview.svg
+/examples/window.svg

@@ -1,0 +1,393 @@
+///|
+#derive(ToJson, Debug)
+pub struct PolygonWindowResult {
+  polygons : Array[FlatPolygon]
+  work_used : Int32
+  visited_instances : Int32
+  tested_array_blocks : Int32
+}
+
+///|
+priv struct WindowQuery {
+  cells : Map[String, Cell]
+  bounds : Map[String, Bounds?]
+  depths : Map[String, Int32]
+  active : Map[String, Bool]
+  polygons : Array[FlatPolygon]
+  layer : Int32
+  datatype : Int32
+  window : Bounds
+  geometry : Bool
+  max_depth : Int32
+  mut remaining : Int32
+  mut instances : Int32
+  mut blocks : Int32
+}
+
+///|
+priv struct ArrayBlock {
+  first_column : Int32
+  last_column : Int32
+  first_row : Int32
+  last_row : Int32
+}
+
+///|
+pub fn Bounds::new(
+  min_x : Double,
+  min_y : Double,
+  max_x : Double,
+  max_y : Double,
+) -> Bounds raise LayoutError {
+  if !finite(min_x) ||
+    !finite(min_y) ||
+    !finite(max_x) ||
+    !finite(max_y) ||
+    min_x > max_x ||
+    min_y > max_y {
+    fail("invalid polygon query window")
+  }
+  { min_x, min_y, max_x, max_y, }
+}
+
+///|
+fn window_spend(ctx : WindowQuery, work : Int32) -> Unit raise LayoutError {
+  if work > ctx.remaining {
+    fail("polygon window resource budget exceeded")
+  }
+  ctx.remaining = ctx.remaining - work
+}
+
+///|
+fn bounds_merge(a : Bounds?, b : Bounds) -> Bounds {
+  match a {
+    None => b
+    Some(a) =>
+      {
+        min_x: if a.min_x < b.min_x {
+          a.min_x
+        } else {
+          b.min_x
+        },
+        min_y: if a.min_y < b.min_y {
+          a.min_y
+        } else {
+          b.min_y
+        },
+        max_x: if a.max_x > b.max_x {
+          a.max_x
+        } else {
+          b.max_x
+        },
+        max_y: if a.max_y > b.max_y {
+          a.max_y
+        } else {
+          b.max_y
+        },
+      }
+  }
+}
+
+///|
+fn include_point(a : Bounds?, p : Position) -> Bounds {
+  bounds_merge(a, { min_x: p.x, min_y: p.y, max_x: p.x, max_y: p.y, })
+}
+
+///|
+fn overlaps(a : Bounds, b : Bounds) -> Bool {
+  a.min_x <= b.max_x &&
+  a.max_x >= b.min_x &&
+  a.min_y <= b.max_y &&
+  a.max_y >= b.min_y
+}
+
+///|
+fn full_block(r : Reference) -> ArrayBlock {
+  {
+    first_column: 0,
+    last_column: r.columns - 1,
+    first_row: 0,
+    last_row: r.rows - 1,
+  }
+}
+
+///|
+// In an affine lattice, the enclosing box of a rectangular index block
+// is obtained from its four corner instances. This also covers skewed arrays.
+fn block_bounds(
+  t : Transform,
+  r : Reference,
+  block : ArrayBlock,
+  child_box : Bounds,
+) -> Bounds raise LayoutError {
+  let mut result : Bounds? = None
+  let mut magnitude = 1.0
+  for column in [block.first_column, block.last_column] {
+    for row in [block.first_row, block.last_row] {
+      let instance = reference_transform(t, r, column, row)
+      for x in [child_box.min_x, child_box.max_x] {
+        for y in [child_box.min_y, child_box.max_y] {
+          result = Some(
+            include_point(result, transform_position(instance, x, y)),
+          )
+          let size = t.x.abs() +
+            t.y.abs() +
+            t.scale *
+            (
+              r.origin.x.to_double().abs() +
+              r.origin.y.to_double().abs() +
+              r.column_span.x.to_double().abs() +
+              r.column_span.y.to_double().abs() +
+              r.row_span.x.to_double().abs() +
+              r.row_span.y.to_double().abs()
+            ) +
+            instance.scale * (x.abs() + y.abs())
+          if size > magnitude {
+            magnitude = size
+          }
+        }
+      }
+    }
+  }
+  let b = result.unwrap()
+  // Enlarge the index boxes to tolerate floating-point roundoff in nested transforms.
+  // Hit testing below still compares the actual transformed vertices.
+  let pad = magnitude * 1.0e-12
+  Bounds::new(b.min_x - pad, b.min_y - pad, b.max_x + pad, b.max_y + pad)
+}
+
+///|
+fn index_polygon_bounds(
+  ctx : WindowQuery,
+  name : String,
+  depth : Int32,
+) -> Bounds? raise LayoutError {
+  if depth > ctx.max_depth {
+    fail("polygon window maximum depth exceeded")
+  }
+  if ctx.active.contains(name) {
+    fail("cyclic reference in polygon window at \{name}")
+  }
+  match ctx.bounds.get(name) {
+    Some(cached) => {
+      if depth + ctx.depths[name] > ctx.max_depth {
+        fail("polygon window maximum depth exceeded")
+      }
+      return cached
+    }
+    None => ()
+  }
+  window_spend(ctx, 1)
+  ctx.active[name] = true
+  let cell = ctx.cells[name]
+  let mut result : Bounds? = None
+  let mut subtree_depth = 0
+  for polygon in cell.polygons {
+    window_spend(ctx, 1)
+    if polygon.layer == ctx.layer && polygon.datatype == ctx.datatype {
+      window_spend(ctx, polygon.points.length())
+      for p in polygon.points {
+        result = Some(
+          include_point(result, { x: p.x.to_double(), y: p.y.to_double(), }),
+        )
+      }
+    }
+  }
+  for r in cell.references {
+    window_spend(ctx, 1)
+    if r.absolute_angle || r.absolute_magnification {
+      fail("polygon window does not support absolute STRANS on references")
+    }
+    let child = index_polygon_bounds(ctx, r.cell, depth + 1)
+    let relative_depth = ctx.depths[r.cell] + 1
+    if relative_depth > subtree_depth {
+      subtree_depth = relative_depth
+    }
+    if child is Some(bounds) {
+      result = Some(
+        bounds_merge(
+          result,
+          block_bounds(identity_transform(), r, full_block(r), bounds),
+        ),
+      )
+    }
+  }
+  ctx.active.remove(name)
+  ctx.bounds[name] = result
+  ctx.depths[name] = subtree_depth
+  result
+}
+
+///|
+fn window_visit_cell(
+  ctx : WindowQuery,
+  name : String,
+  t : Transform,
+  instance : String,
+) -> Unit raise LayoutError {
+  window_spend(ctx, 1)
+  ctx.instances += 1
+  let cell = ctx.cells[name]
+  for polygon in cell.polygons {
+    window_spend(ctx, 1)
+    if polygon.layer != ctx.layer || polygon.datatype != ctx.datatype {
+      continue
+    }
+    window_spend(ctx, polygon.points.length())
+    let points = []
+    let mut bounds : Bounds? = None
+    for p in polygon.points {
+      let vertex = transform_position(t, p.x.to_double(), p.y.to_double())
+      points.push(vertex)
+      bounds = Some(include_point(bounds, vertex))
+    }
+    if overlaps(ctx.window, bounds.unwrap()) {
+      if ctx.geometry {
+        window_spend(ctx, points.length() - 1)
+        if !ring_touches_window(points, ctx.window) {
+          continue
+        }
+      }
+      ctx.polygons.push({
+        layer: polygon.layer,
+        datatype: polygon.datatype,
+        points,
+        source_cell: name,
+        instance_path: instance,
+        properties: polygon.properties.copy(),
+      })
+    }
+  }
+  for reference_index, r in cell.references {
+    window_spend(ctx, 1)
+    if ctx.bounds[r.cell] is Some(child_box) {
+      visit_block(
+        ctx,
+        t,
+        r,
+        full_block(r),
+        child_box,
+        "\{instance}/\{reference_index}:\{r.cell}",
+      )
+    }
+  }
+}
+
+///|
+fn visit_block(
+  ctx : WindowQuery,
+  t : Transform,
+  r : Reference,
+  block : ArrayBlock,
+  child_box : Bounds,
+  instance : String,
+) -> Unit raise LayoutError {
+  window_spend(ctx, 1)
+  ctx.blocks += 1
+  if !overlaps(ctx.window, block_bounds(t, r, block, child_box)) {
+    return
+  }
+  let columns = block.last_column - block.first_column
+  let rows = block.last_row - block.first_row
+  if columns == 0 && rows == 0 {
+    let column = block.first_column
+    let row = block.first_row
+    window_visit_cell(
+      ctx,
+      r.cell,
+      reference_transform(t, r, column, row),
+      "\{instance}[\{column},\{row}]",
+    )
+  } else if columns >= rows {
+    let middle = block.first_column + columns / 2
+    visit_block(
+      ctx,
+      t,
+      r,
+      { ..block, last_column: middle, },
+      child_box,
+      instance,
+    )
+    visit_block(
+      ctx,
+      t,
+      r,
+      { ..block, first_column: middle + 1, },
+      child_box,
+      instance,
+    )
+  } else {
+    let middle = block.first_row + rows / 2
+    visit_block(ctx, t, r, { ..block, last_row: middle, }, child_box, instance)
+    visit_block(
+      ctx,
+      t,
+      r,
+      { ..block, first_row: middle + 1, },
+      child_box,
+      instance,
+    )
+  }
+}
+
+///|
+/// Return complete polygons whose world-space bounding boxes touch the window,
+/// on the requested layer/datatype. With geometry=true, also filter candidates
+/// by segment contact or even-odd interior containment using Double arithmetic.
+/// Traversal order follows array subdivisions. Output rings are not clipped.
+/// Budgets cover index and traversal work. Unsupported or invalid graphs and
+/// budget overruns return an error instead of a partial answer.
+pub fn query_polygon_window(
+  library : Library,
+  top : String,
+  layer : Int32,
+  datatype : Int32,
+  window : Bounds,
+  max_work~ : Int32 = 1000000,
+  max_depth~ : Int32 = 64,
+  geometry~ : Bool = false,
+) -> PolygonWindowResult raise LayoutError {
+  validate(library)
+  check_layer(layer, datatype)
+  ignore(Bounds::new(window.min_x, window.min_y, window.max_x, window.max_y))
+  if max_work < 1 || max_depth < 0 || max_depth > 64 {
+    fail("invalid polygon window limits")
+  }
+  let cells = Map([])
+  for cell in library.cells {
+    cells[cell.name] = cell
+  }
+  if !cells.contains(top) {
+    fail("unknown cell: \{top}")
+  }
+  let ctx : WindowQuery = {
+    cells,
+    bounds: Map([]),
+    depths: Map([]),
+    active: Map([]),
+    polygons: [],
+    layer,
+    datatype,
+    window,
+    geometry,
+    max_depth,
+    remaining: max_work,
+    instances: 0,
+    blocks: 0,
+  }
+  if index_polygon_bounds(ctx, top, 0) is Some(bounds) &&
+    overlaps(window, bounds) {
+    window_visit_cell(ctx, top, identity_transform(), top)
+  }
+  {
+    polygons: ctx.polygons,
+    work_used: max_work - ctx.remaining,
+    visited_instances: ctx.instances,
+    tested_array_blocks: ctx.blocks,
+  }
+}
+
+///|
+fn identity_transform() -> Transform {
+  { scale: 1.0, angle: 0.0, reflection: false, x: 0.0, y: 0.0, }
+}
