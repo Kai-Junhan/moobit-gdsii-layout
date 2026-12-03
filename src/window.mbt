@@ -21,12 +21,19 @@ pub struct PolygonWindowBatch {
 priv struct WindowIndex {
   cells : Map[String, Cell]
   bounds : Map[String, Bounds?]
+  polygons : Map[String, Array[IndexedPolygon]]
   depths : Map[String, Int32]
   active : Map[String, Bool]
   layer : Int32
   datatype : Int32
   max_depth : Int32
   mut remaining : Int32
+}
+
+///|
+priv struct IndexedPolygon {
+  polygon : Polygon
+  bounds : Bounds
 }
 
 ///|
@@ -106,6 +113,48 @@ fn bounds_merge(a : Bounds?, b : Bounds) -> Bounds {
 ///|
 fn include_point(a : Bounds?, p : Position) -> Bounds {
   bounds_merge(a, { min_x: p.x, min_y: p.y, max_x: p.x, max_y: p.y, })
+}
+
+///|
+fn polygon_may_touch(t : Transform, cell_box : Bounds, window : Bounds) -> Bool {
+  if t.angle == 0.0 &&
+    t.scale == 1.0 &&
+    !t.reflection &&
+    t.x == 0.0 &&
+    t.y == 0.0 {
+    return overlaps(cell_box, window)
+  }
+  try {
+    let mut projected : Bounds? = None
+    for x in [cell_box.min_x, cell_box.max_x] {
+      for y in [cell_box.min_y, cell_box.max_y] {
+        projected = Some(include_point(projected, transform_position(t, x, y)))
+      }
+    }
+    let bounds = projected.unwrap()
+    let magnitude = t.x.abs() +
+      t.y.abs() +
+      t.scale *
+      (
+        cell_box.min_x.abs() +
+        cell_box.max_x.abs() +
+        cell_box.min_y.abs() +
+        cell_box.max_y.abs()
+      )
+    let pad = (if magnitude < 1.0 { 1.0 } else { magnitude }) * 1.0e-12
+    overlaps(
+      window,
+      Bounds::new(
+        bounds.min_x - pad,
+        bounds.min_y - pad,
+        bounds.max_x + pad,
+        bounds.max_y + pad,
+      ),
+    )
+  } catch {
+    // A padded bounding corner can overflow even if the actual vertices fit.
+    _ => true
+  }
 }
 
 ///|
@@ -195,17 +244,22 @@ fn index_polygon_bounds(
   window_spend(ctx, 1)
   ctx.active[name] = true
   let cell = ctx.cells[name]
+  let polygons = []
   let mut result : Bounds? = None
   let mut subtree_depth = 0
   for polygon in cell.polygons {
     window_spend(ctx, 1)
     if polygon.layer == ctx.layer && polygon.datatype == ctx.datatype {
       window_spend(ctx, polygon.points.length())
+      let mut bounds : Bounds? = None
       for p in polygon.points {
-        result = Some(
-          include_point(result, { x: p.x.to_double(), y: p.y.to_double(), }),
+        bounds = Some(
+          include_point(bounds, { x: p.x.to_double(), y: p.y.to_double(), }),
         )
       }
+      let bounds = bounds.unwrap()
+      polygons.push({ polygon, bounds, })
+      result = Some(bounds_merge(result, bounds))
     }
   }
   for r in cell.references {
@@ -228,6 +282,7 @@ fn index_polygon_bounds(
     }
   }
   ctx.active.remove(name)
+  ctx.polygons[name] = polygons
   ctx.bounds[name] = result
   ctx.depths[name] = subtree_depth
   result
@@ -244,11 +299,12 @@ fn window_visit_cell(
   window_spend(index, 1)
   ctx.instances += 1
   let cell = index.cells[name]
-  for polygon in cell.polygons {
+  for entry in index.polygons[name] {
     window_spend(index, 1)
-    if polygon.layer != index.layer || polygon.datatype != index.datatype {
+    if !polygon_may_touch(t, entry.bounds, ctx.window) {
       continue
     }
+    let polygon = entry.polygon
     window_spend(index, polygon.points.length())
     let points = []
     let mut bounds : Bounds? = None
@@ -425,6 +481,7 @@ fn prepare_window_index(
   let index : WindowIndex = {
     cells,
     bounds: Map([]),
+    polygons: Map([]),
     depths: Map([]),
     active: Map([]),
     layer,

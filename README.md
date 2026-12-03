@@ -25,7 +25,7 @@ node scripts/render-svg.mjs examples/chip.gds TOP examples/preview.svg
 
 ## 按窗口查询
 
-`query INPUT TOP LAYER DATATYPE MIN_X MIN_Y MAX_X MAX_Y [MAX_WORK] [--geometry]` 返回指定图层和数据类型下、世界坐标包围盒与闭合窗口相交的完整多边形。窗口用 DBU，可输入小数。结果含来源单元、实例路径和访问计数。它按单元缓存子树包围盒，对 AREF 的行列范围分块剪枝，避免为小窗口展开整片阵列。
+`query INPUT TOP LAYER DATATYPE MIN_X MIN_Y MAX_X MAX_Y [MAX_WORK] [--geometry]` 返回指定图层和数据类型下、世界坐标包围盒与闭合窗口相交的完整多边形。窗口用 DBU，可输入小数。结果含来源单元、实例路径和访问计数。查询按单元缓存子树和多边形的包围盒，对 AREF 的行列范围分块剪枝，也会在单元内跳过包围盒远离窗口的多边形，省去逐顶点变换。
 
 默认以多边形包围盒判断相交。加 `--geometry` 后，候选还需通过实际多边形的边界接触或奇偶填充内点判断，可过滤斜边和凹陷留下的包围盒误命中。两种模式均包含边界接触，并返回完整多边形。几何判断使用 Double 坐标，极接近边界的结果受浮点精度影响。
 

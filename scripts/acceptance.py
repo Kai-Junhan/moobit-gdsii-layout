@@ -288,6 +288,34 @@ def check_binary_transport():
                 query_v8_old_heap_mib=256, roundtrip_v8_old_heap_mib=384, byte_identical_roundtrip=True)
 
 
+def dense_window_fixture():
+    model = json.loads((ROOT / "examples/chip.json").read_text(encoding="utf-8-sig"))
+    cell = dict(name="TOP", polygons=[], paths=[], labels=[], references=[])
+    model["cells"] = [cell]
+    for i in range(80):
+        x = 300 * i
+        ring = [(x + j, 0) for j in range(197)] + [(x + 196, 50), (x, 50), (x, 0)]
+        cell["polygons"].append(dict(layer=1, datatype=0, kind="boundary", properties=[],
+                                     points=[dict(x=px, y=py) for px, py in ring]))
+    source = OUT / "dense-window.json"
+    source.write_text(json.dumps(model), encoding="utf-8")
+    gds = OUT / "dense-window.gds"
+    cli("create", source, gds)
+    return gds
+
+
+def check_dense_window():
+    gds = dense_window_fixture()
+    args = ["query", gds, "TOP", "1", "0", "9030", "10", "9070", "40"]
+    result = json.loads(cli(*args, "18000", "--geometry"))
+    expected = json.loads((OUT / "dense-window.json").read_text(encoding="utf-8"))["cells"][0]["polygons"][30]
+    require(len(result["polygons"]) == 1, "dense layout did not return exactly one polygon")
+    require(result["polygons"][0]["points"] == expected["points"], "dense layout changed selected vertices")
+    require(result["work_used"] <= 18000, "dense layout exceeded work threshold")
+    return dict(file=gds.relative_to(ROOT).as_posix(), work_used=result["work_used"],
+                sha256=hashlib.sha256(gds.read_bytes()).hexdigest())
+
+
 def check_stream_padding(gds):
     canonical = gds.read_bytes()
     require(canonical[-4:] == bytes.fromhex("00040400"), "fixture is missing ENDLIB")
@@ -357,6 +385,7 @@ def main():
     fragment_coordinates = check_fragment_coordinates()
     stream_padding = check_stream_padding(gds)
     binary_transport = check_binary_transport()
+    dense_window = check_dense_window()
     oracle = json.loads(record([sys.executable, "scripts/validate_oracle.py"]))
     oracle_report_path = Path(oracle["report"])
     oracle_report = json.loads(oracle_report_path.read_text(encoding="utf-8"))
@@ -371,7 +400,7 @@ def main():
                   oracle_report=oracle_report_path.relative_to(ROOT).as_posix(),
                   command_log=(OUT / "commands.json").relative_to(ROOT).as_posix(),
                   window=window, fragment_coordinates=fragment_coordinates,
-                  stream_padding=stream_padding, binary_transport=binary_transport,
+                  stream_padding=stream_padding, binary_transport=binary_transport, dense_window=dense_window,
                   oracle=oracle_report)
     (OUT / "report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(f"PASS {OUT / 'report.json'}")
