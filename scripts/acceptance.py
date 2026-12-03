@@ -363,6 +363,52 @@ def check_wide_array():
                 instance_path=hit["polygons"][0]["instance_path"], origins_dbu=origins)
 
 
+def check_inventory(example, flat):
+    inventory = json.loads(cli("inventory", example, "TOP"))
+    counts = {}
+    for field, kind, code in (("polygons", "boundary", "datatype"),
+                              ("paths", "path", "datatype"), ("labels", "text", "texttype")):
+        for shape in flat[field]:
+            key = (shape["layer"], shape[code], kind)
+            counts[key] = counts.get(key, 0) + 1
+    expected = [{"layer": layer, "datatype": datatype, "kind": kind, "count": str(counts[layer, datatype, kind])}
+                for layer, datatype, kind in sorted(counts)]
+    require(inventory["layers"] == expected, "inventory does not match full expansion")
+    require(inventory["cell_instances"] == "27" and inventory["reachable_cells"] == 3,
+            "example inventory counted wrong cell occurrences")
+
+    model = json.loads((ROOT / "examples/chip.json").read_text(encoding="utf-8-sig"))
+    leaf, tile, _ = model["cells"]
+    leaf["polygons"] = leaf["polygons"][:1]
+    leaf["paths"].clear()
+    leaf["labels"].clear()
+    reference = tile["references"][0]
+    reference.update(columns=32767, rows=32767,
+                     column_span={"x": 32767000, "y": 0}, row_span={"x": 0, "y": 32767000})
+    model["cells"] = [leaf]
+    child = leaf["name"]
+    for name in ["LOW", "MID", "TOP"]:
+        cell = dict(name=name, polygons=[], paths=[], labels=[], references=[dict(reference, cell=child)])
+        model["cells"].append(cell)
+        child = name
+    model_path = OUT / "inventory-array-model.json"
+    model_path.write_text(json.dumps(model, indent=2), encoding="utf-8")
+    source = OUT / "inventory-array.gds"
+    cli("create", model_path, source)
+    summary = json.loads(cli("inventory", source, "TOP", "11"))
+    factor = 32767**2
+    require(summary["layers"] == [dict(layer=1, datatype=0, kind="boundary", count=str(factor**3))],
+            "nested array element count is incorrect")
+    require(summary["cell_instances"] == str(sum(factor**n for n in range(4))),
+            "nested array cell count is incorrect")
+    require(summary["reachable_cells"] == 4 and summary["work_used"] == 11,
+            "nested inventory did not use the compact hierarchy")
+    rejected = json.loads(cli("inventory", source, "TOP", "10", expected=1))
+    require("resource budget exceeded" in rejected["error"] and "layers" not in rejected,
+            "inventory exceeded its budget without rejecting the result")
+    return dict(example=inventory, nested=summary, fixture=source.relative_to(ROOT).as_posix())
+
+
 def check_stream_padding(gds):
     canonical = gds.read_bytes()
     require(canonical[-4:] == bytes.fromhex("00040400"), "fixture is missing ENDLIB")
@@ -434,6 +480,7 @@ def main():
     binary_transport = check_binary_transport()
     dense_window = check_dense_window()
     wide_array = check_wide_array()
+    inventory = check_inventory(gds, flat)
     oracle = json.loads(record([sys.executable, "scripts/validate_oracle.py"]))
     oracle_report_path = Path(oracle["report"])
     oracle_report = json.loads(oracle_report_path.read_text(encoding="utf-8"))
@@ -449,7 +496,7 @@ def main():
                   command_log=(OUT / "commands.json").relative_to(ROOT).as_posix(),
                   window=window, fragment_coordinates=fragment_coordinates,
                   stream_padding=stream_padding, binary_transport=binary_transport, dense_window=dense_window,
-                  wide_array=wide_array,
+                  wide_array=wide_array, inventory=inventory,
                   oracle=oracle_report)
     (OUT / "report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(f"PASS {OUT / 'report.json'}")

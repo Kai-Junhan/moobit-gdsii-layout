@@ -97,6 +97,11 @@ fn run(request : Json) -> Json raise {
         "top_cells": @json.ToJson::to_json(@layout.top_cells(library)),
       }
     "roundtrip" => binary_result(library)
+    "inventory" => {
+      let top : String = @json.from_json(field(request, "top"))
+      let max_work = optional_int(request, "max_work", 1000000)
+      @json.ToJson::to_json(@layout.layout_inventory(library, top, max_work~))
+    }
     "query" | "query-batch" | "extract" => {
       let top : String = @json.from_json(field(request, "top"))
       let layer : Int32 = @json.from_json(field(request, "layer"))

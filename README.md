@@ -9,11 +9,14 @@
 ```sh
 moon build --target js --release
 node scripts/gds.mjs inspect examples/chip.gds
+node scripts/gds.mjs inventory examples/chip.gds TOP
 node scripts/gds.mjs flatten examples/chip.gds TOP
 node scripts/gds.mjs query examples/chip.gds TOP 1 0 1200 1000 2000 1400 150
 ```
 
 示例含三个单元。顶层放置两个 TILE，每个 TILE 是 4×3 的 UNIT 阵列。展开得到 48 个多边形、24 条路径、24 个文字对象。多边形面积之和为 10,560,000 DBU²，包围盒为 (0, −100) 至 (8500, 4400) DBU。[随附预览](examples/chip.svg)仅画多边形。
+
+`inventory INPUT TOP [MAX_WORK]` 适合确定后续要查询的图层和数据类型。示例返回 3 个可达单元定义、27 个单元实例和 4 条图层记录。每条记录列出 `layer`、`datatype`、`kind` 和十进制字符串 `count`。对 `text` 类型，`datatype` 对应 TEXTTYPE。计数包含重合实例。
 
 ```sh
 node scripts/gds.mjs create examples/chip.json examples/rebuilt.gds
